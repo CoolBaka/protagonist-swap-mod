@@ -259,7 +259,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         ));
     } else if let Ok(target) = voice_target {
         log(&format!(
-            "vicki voice: started on {} ({VOICE_HOSTS}); audio reads via {}; gate OFF until the swap's hooks are in and the settings are read{}",
+            "custom voices: started on {} ({VOICE_HOSTS}); audio reads via {}; gate OFF until the swap's hooks are in and the settings are read{}",
             kind.unwrap_or("?"),
             module_path(target as HMODULE).display(),
             match voice::separate_dll() {
@@ -269,7 +269,7 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         ));
     } else {
         log(&format!(
-            "vicki voice: not started: {} ({VOICE_HOSTS})",
+            "custom voices: not started: {} ({VOICE_HOSTS})",
             voice_target.unwrap_err()
         ));
     }
