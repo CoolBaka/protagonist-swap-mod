@@ -165,7 +165,7 @@ pub(crate) fn separate_files() -> &'static [String] {
 
 /// Called once by Protagonist Swap's worker: what vicki-voice's DllMain did on attach (pin the
 /// module, note this DLL's path, start the clock, start the worker).
-pub(crate) fn start(self_path: PathBuf) {
+pub(crate) fn start(self_path: PathBuf, read_host: usize) {
     // Pinned: never unloaded while the slots and our threads point into it.
     let mut pinned: HMODULE = std::ptr::null_mut();
     unsafe {
@@ -174,7 +174,7 @@ pub(crate) fn start(self_path: PathBuf) {
     let _ = SELF_PATH.set(self_path);
     let _ = START.set(Instant::now());
     unsafe {
-        CreateThread(std::ptr::null(), 0, Some(worker), std::ptr::null(), 0, std::ptr::null_mut());
+        CreateThread(std::ptr::null(), 0, Some(worker), read_host as *const c_void, 0, std::ptr::null_mut());
     }
 }
 
@@ -220,7 +220,7 @@ pub(crate) fn utc_text(secs: u64) -> String {
     format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02}", rem / 3600, rem / 60 % 60, rem % 60)
 }
 
-unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
+unsafe extern "system" fn worker(read_host: *mut c_void) -> u32 {
     // A separate voice mod in the same folder: stand down before touching its ini, log or pack.
     let others = separate_files();
     if !others.is_empty() {
@@ -424,14 +424,15 @@ unsafe extern "system" fn worker(_: *mut c_void) -> u32 {
         crate::log(&format!("vicki voice: {line}"));
     } else {
         if cfg.hook_h2 {
-            hooks::install_h2();
+            hooks::install_h2(read_host as usize);
             // Hustler: its own reads of the game's files (overlapped ReadFile, then the wait).
             hooks::install_hustler_reads();
         } else {
             logring::text("HOOK H2 off by ini");
         }
         if cfg.hook_h1 || cfg.hook_h4 {
-            std::thread::spawn(move || game_and_slots(cfg));
+            let audio = read_host as usize;
+            std::thread::spawn(move || game_and_slots(cfg, audio));
         } else {
             logring::text("HOOK H1 off by ini");
             logring::text("HOOK H4 off by ini");
@@ -731,10 +732,18 @@ pub(crate) fn game_dir_for_log() -> (Option<PathBuf>, &'static str) {
     }
 }
 
-/// Whether the host exe imports ntdll!NtReadFile (H2's slot). Without it the voice cannot splice.
-pub(crate) fn host_imports_ntreadfile() -> bool {
-    let host = crate::import_host();
-    host != 0 && win::import_slot(host, "ntdll.dll", "NtReadFile").is_some()
+/// Darner Native runs file I/O in its already loaded runtime DLL. Older builds
+/// use the executable. Leave the input and game image selectors independent.
+pub(crate) fn read_host(runtime: &str) -> Option<usize> {
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    let native = if runtime == "darner" {
+        unsafe { GetModuleHandleW(win::wide("darner_native.dll").as_ptr()) as usize }
+    } else {
+        0
+    };
+    [native, crate::import_host()].into_iter().find(|&base| {
+        base != 0 && win::import_slot(base, "ntdll.dll", "NtReadFile").is_some()
+    })
 }
 
 /// The runtime settings that change how the game's files are read, when set (empty otherwise).
@@ -871,7 +880,7 @@ fn read_full(f: &std::fs::File, off: u64, buf: &mut [u8]) -> Result<(), String> 
 
 /// Waits for the finder thread, then H1/H4 (slot fill, settle, swap, watchdog). The slot wait
 /// (h1_wait_ms) counts from now: the pack and the checks may have taken a while.
-fn game_and_slots(cfg: &'static ini::Cfg) {
+fn game_and_slots(cfg: &'static ini::Cfg, audio: usize) {
     loop {
         if let Some(&(game, _)) = GAME_FOUND.get() {
             // PRIVATE build: a separate vicki-voice.dll that came in meanwhile wins.
@@ -881,7 +890,7 @@ fn game_and_slots(cfg: &'static ini::Cfg) {
                 crate::log(&format!("vicki voice: {line}"));
                 return;
             }
-            hooks::slot_thread(cfg, game, Instant::now());
+            hooks::slot_thread(cfg, game, Instant::now(), audio);
             return;
         }
         if GAME_SEARCH_DONE.load(Acquire) {

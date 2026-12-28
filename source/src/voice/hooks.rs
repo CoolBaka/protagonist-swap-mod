@@ -837,9 +837,46 @@ fn self_ref(addr: usize) -> String {
     win::describe(addr)
 }
 
-/// H2: vodka.exe's import of ntdll!NtReadFile (at load).
-pub fn install_h2() {
-    let host = crate::import_host();
+/// Darner Native's system/files.rs reads game archives with ReadFile on synchronous
+/// handles, with an OVERLAPPED supplying the 64-bit position. Its NtReadFile path
+/// sees other traffic. Use the existing H1 handler and its usual validation.
+/// This path and the legacy game-slot watcher must never both own REAL_H1.
+fn darner_native_h1(base: usize) {
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    let Some(slot) = win::import_slot(base, "kernel32.dll", "ReadFile") else {
+        logring::text("HOOK H1 Darner Native FAIL missing ReadFile import");
+        return;
+    };
+    let kernel = unsafe { GetModuleHandleW(win::wide("kernel32.dll").as_ptr()) };
+    let Some(read) = (unsafe { GetProcAddress(kernel, b"ReadFile\0".as_ptr()) }) else {
+        logring::text("HOOK H1 Darner Native FAIL missing ReadFile");
+        return;
+    };
+    let original = read as usize;
+    if read_slot(slot) != Some(original) {
+        logring::text("HOOK H1 Darner Native REFUSED ReadFile already redirected");
+        return;
+    }
+    REAL_H1_FIRST.store(original, SeqCst);
+    REAL_H1.store(original, SeqCst);
+    let ok = unsafe { swap_slot(slot, original, h1 as *const () as usize) };
+    logring::text(format!("HOOK H1 ReadFile darner_native.dll {}", if ok { "ok" } else { "FAILED" }));
+}
+
+fn is_native_audio(selected: usize, native: usize) -> bool {
+    native != 0 && selected == native
+}
+
+#[test]
+fn darner_needs_matching_native_audio_module() {
+    assert!(!is_native_audio(0, 0));
+    assert!(!is_native_audio(111, 0));
+    assert!(!is_native_audio(111, 222));
+    assert!(is_native_audio(222, 222));
+}
+
+/// H2 uses the runtime module selected at startup, after pack checks pass.
+pub fn install_h2(host: usize) {
     let Some(slot) = win::import_slot(host, "ntdll.dll", "NtReadFile") else {
         logring::text("HOOK H2 FAIL import slot not found");
         return;
@@ -894,7 +931,16 @@ pub fn watchdog_lines() -> Vec<String> {
 
 /// H1 and H4: waits for VODKA to fill each slot with a pointer into vodka.exe, waits a little
 /// more for its title hooks, swaps, then watches the slots for good.
-pub fn slot_thread(cfg: &'static crate::voice::ini::Cfg, game: usize, found_at: Instant) {
+pub fn slot_thread(cfg: &'static crate::voice::ini::Cfg, game: usize, found_at: Instant, audio: usize) {
+    let native = unsafe { GetModuleHandleW(win::wide("darner_native.dll").as_ptr()) } as usize;
+    let darner = is_native_audio(audio, native);
+    if darner && cfg.hook_h1 {
+        darner_native_h1(native);
+        if !cfg.hook_h4 {
+            logring::text("HOOK H4 off by ini");
+            return;
+        }
+    }
     let host = crate::import_host();
     let Some((vlo, vhi)) = win::image_range(host) else {
         logring::text("HOOK H1/H4 FAIL: the host exe's image size unreadable");
@@ -907,6 +953,7 @@ pub fn slot_thread(cfg: &'static crate::voice::ini::Cfg, game: usize, found_at: 
         (cfg.hook_h4, "H4 XApuEnqueueCommand", 1usize, H4_SLOT_RVA, h4 as *const () as usize, &REAL_H4, &REAL_H4_FIRST),
     ] {
         let short = name.split(' ').next().unwrap_or(name);
+        if darner && hook == 0 && enabled { continue; }
         if !enabled {
             logring::text(format!("HOOK {short} off by ini"));
             continue;
@@ -1086,6 +1133,19 @@ mod tests {
         let ok = unsafe { h1(ha, buf.as_mut_ptr(), 0x200, &mut n, &mut ov) };
         assert!(ok != 0 && n == 0x200);
         assert_eq!(buf, &expected[0x3080..0x3280], "H1 OVERLAPPED partial");
+
+        // Darner Native: synchronous handle and OVERLAPPED position, full range.
+        let mut place: OVERLAPPED = unsafe { std::mem::zeroed() };
+        place.Anonymous.Anonymous.Offset = 0x2F00;
+        let mut native_bytes = vec![0u8; 0x300];
+        for (gate, handle, want) in [
+            (false, ha, &archive), (true, hb, &archive), (true, ha, &expected),
+        ] {
+            crate::voice::GATE.store(gate, SeqCst);
+            let ok = unsafe { h1(handle, native_bytes.as_mut_ptr(), 0x300, &mut n, &mut place) };
+            assert!(ok != 0 && n == 0x300);
+            assert_eq!(native_bytes, &want[0x2F00..0x3200]);
+        }
 
         // H1 on the other archive at the same offsets: untouched.
         fb.seek(SeekFrom::Start(0x2F00)).unwrap();
