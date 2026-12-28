@@ -5,6 +5,7 @@ Build a small dialogue pack, listen to what the game will decode, then scale up.
 - **New to this?** Try [the offline example](#try-it-without-the-game) first. It generates two tones, one per role, and a comparison page.
 - **Starting with your own game files?** [Prepare a five-line project](#1-identify-the-speaker-and-the-exact-stream), [record or convert the lines](#2-preserve-timing-and-delivery), then [build and verify](#3-build-and-verify-isolated-dialogue).
 - **Already have indexes and audio?** Check the [input formats](#manual-inputs) and [command reference](../voice-pack-tools/buildpack/README.md).
+- **Hearing the original actor in a cutscene?** [Find the missing recording and recover its timing](CINEMATIC-TIMING.md). A working gameplay line can have a separate cinematic version.
 - **Ready to play?** [Installation](#5-check-the-pack-in-the-game) needs a compatible runtime such as [PR #83](https://github.com/Sweet-Victory/protagonist-swap-mod/pull/83). This tooling works independently. It leaves the mod DLL and game files unchanged.
 
 Use only audio, performances and models you have permission to use. Keep the project outside the repository and the game directory. Original audio, dialogue tables, generated packs and HTML listening pages can contain material you may not redistribute. The code licence covers code only.
@@ -266,6 +267,8 @@ For a gameplay-only pack, go straight to [step 5](#5-check-the-pack-in-the-game)
 
 ### Map, separate and audition
 
+**If the scene has only local subtitle times**, follow [Recover missing cinematic dialogue](CINEMATIC-TIMING.md) before separating voices. It covers conflicting bank assignments, finding the section by its dialogue, checking the actual speech boundaries and adding edits without losing previous work.
+
 1. **Map the recording.** Resolve the scene and master clock to an absolute bank time. Match channel IDs to center, left and right from the bank header. Deduplicate identical bank windows. Record the closest neighboring cues for every speaker. Hold any cue with an uncertain bank or clock. Local subtitle time alone is insufficient.
 2. **Decode context.** The reference pipeline read the three dialogue channels at 48 kHz with 4.18 seconds of context on each side, padding at bank boundaries. It retained every other channel unchanged. It separated vocals per channel using BS-RoFormer (epoch 317) at 44.1 kHz with half-window Hann overlap, then resampled and restored exact 48 kHz lengths.
 3. **Convert the intended turn.** The default center vocal included 180 ms of padding at each end. Restrict the turn where neighbors intrude. Route it as in step 2. Save the original stem and the material left behind for inspection.
@@ -332,6 +335,10 @@ Confirm that one test ran and the expected pack and range count appeared. Then c
 4. Toggle custom voices off and reload before comparing. Already buffered audio can outlast the switch. Check the other protagonist and cinematics separately. Test the fallback by removing the female file with the game closed, restarting and selecting Vicki with **Vicki voice** on if available.
 5. If the mod reports an overlap, check for shared ranges between the packs. A mixed scene must have one owner. To roll back, close the game, move the new pack out of the mods folder, restore the previous file and restart.
 
+### When gameplay works but a scene sounds original
+
+Check the pack ID and role in the latest session. Compare the affected turn with the author's accepted edits and [check the recording](CINEMATIC-TIMING.md). With the runtime in #83, `missed=0` can coexist with missing dialogue because the counter only sees attempted replacements. The optional `cut_splices` counter tracks writes inside a configured `cut_window`. It can stay at zero during successful cinematic playback when that diagnostic window is off. Use matching `SPLICE` byte intervals and an actual listening test.
+
 ## Reference run and limits
 
 | Measurement | Result |
@@ -342,7 +349,8 @@ Confirm that one test ran and the expected pack and range count appeared. Then c
 | Gameplay verification | All 38,503 ranges matched the archive. An independent FFmpeg decode sample passed 50 of 50 checks. |
 | Mapped cinematic windows | 710 distinct windows across the pilots and full run. Another 1,723 metadata rows lacked reliable mappings and may include repeats. |
 | Cinematic acceptance | 494 initial selections, 31 further edits and 58 follow-up edits. In total 583 windows across 70 banks, with 127 mapped windows left unchanged. |
-| Final pack | 38,503 gameplay ranges plus 16,418 cinematic ranges. The runtime checked 64 archive guards and 54,921 original range CRCs. |
+| Before timing recovery | 38,503 gameplay ranges plus 16,418 cinematic ranges. The runtime checked 64 archive guards and 54,921 original range CRCs. |
+| After one targeted repair | 28 additional edits across three banks added 642 ranges. The new pack preserved all 54,921 earlier replacement payloads. The runtime verified 64 guards and all 55,563 original range CRCs. |
 
 The mixed-speaker follow-up found 57 target turns among 58 flagged entries. One was another speaker's reply. A separate continuation supplied the 58th edit. Two whistles stayed original and one reviewed laugh used the conversion. Packet checks preserved the gameplay payload during that follow-up.
 
