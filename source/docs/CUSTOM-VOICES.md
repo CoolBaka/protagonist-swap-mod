@@ -84,12 +84,15 @@ On Darner Native a successful H2 install can still show zero story reads. Check 
 
 ### When only a cutscene sounds original
 
-1. **Check coverage first.** Some packs only replace standalone dialogue. A cutscene can use a separate recording with several actors, and different story branches can use different takes. Ask the pack author whether that specific scene and branch are included.
-2. **Compare the same moment.** Confirm the pack ID and role in the latest session. Enable custom voices before loading the scene. Replay from the same save and check a known working line as well. If you changed the pack file, restart the game first.
-3. **Read the counters in context.** `missed=0` does not establish that the pack contains the missing line. The optional `cut_splices` counter only counts writes in a configured diagnostic byte window. With `cut_window` unset, zero is normal even when the mod replaces cinematic dialogue.
-4. **Report a reproducible cue.** Give the pack author the pack ID, original speaking role, scene or checkpoint, branch if known, and whether the whole scene or one reply sounds original. A short log excerpt with the relevant `SPLICE` byte intervals can help. Remove personal paths and avoid posting saves or game audio.
+Some packs only cover standalone dialogue. **If the voice changes halfway through a conversation, check individual replies.** A pack can replace the opening and closing lines of a recording while leaving the middle untouched. In one test, the game read all 82 replacement ranges in a recording with zero misses. Together they covered just three passages.
 
-For authors, compare those intervals with the exact edited turn and listen to a decode of the finished pack. The [companion authoring guide in PR #84](https://github.com/Sweet-Victory/protagonist-swap-mod/pull/84) covers missing cinematic timings, overlapping speakers and preserving earlier edits.
+1. **Repeat the same route.** Restart after replacing a pack. Confirm the pack ID and role in the latest session, then enable custom voices before loading the scene. A scene reached through a save load, normal play or a replay can use a different recording even when the subtitles match.
+2. **Listen for a pair of lines.** Pick the first reply that sounds original and the nearest one that sounds custom. Note their approximate times from the start of the scene. If the entire scene sounds original, check a familiar gameplay line too. For a comparison, turn custom voices off, reload the same way, then restore the setting.
+3. **Read the counters in context.** `missed=0` tells you about attempted replacements. Dialogue omitted from the pack produces no missed replacement. The optional `cut_splices` counter counts writes inside a configured diagnostic byte window. With `cut_window` unset, zero is normal even when cinematic dialogue changes.
+
+When reporting a gap, include the pack ID, role, checkpoint, how you reached it and whether the problem repeats. For example, “Loading a save at the checkpoint, the first reply at about 8 seconds sounds custom, the next at 12 seconds sounds original. Same result after restarting.” A short excerpt with relevant `SPLICE` byte intervals can help. Remove personal paths and keep saves, dialogue and game audio private.
+
+For authors, match the read intervals to the actual packets for each reply. Decode both replies from the finished pack and listen to the transition. The [companion authoring guide in PR #84](https://github.com/Sweet-Victory/protagonist-swap-mod/pull/84) explains how to check gaps inside edited recordings, recover missing timings and preserve earlier edits.
 
 ### Regression checks
 
