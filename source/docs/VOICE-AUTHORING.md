@@ -5,7 +5,7 @@ Build a small dialogue pack, listen to what the game will decode, then scale up.
 - **New to this?** Try [the offline example](#try-it-without-the-game) first. It generates two tones, one per role, and a comparison page.
 - **Starting with your own game files?** [Prepare a five-line project](#1-identify-the-speaker-and-the-exact-stream), [record or convert the lines](#2-preserve-timing-and-delivery), then [build and verify](#3-build-and-verify-isolated-dialogue).
 - **Already have indexes and audio?** Check the [input formats](#manual-inputs) and [command reference](../voice-pack-tools/buildpack/README.md).
-- **Hearing the original actor in a cutscene?** [Find the missing recording and recover its timing](CINEMATIC-TIMING.md). A working gameplay line can have a separate cinematic version.
+- **Hearing the original actor in a cutscene?** [Find the recording and recover its timing](CINEMATIC-TIMING.md). If only some replies changed, [check for gaps inside edited recordings](CINEMATIC-TIMING.md#check-coverage-inside-a-recording).
 - **Ready to play?** [Installation](#5-check-the-pack-in-the-game) needs a compatible runtime such as [PR #83](https://github.com/Sweet-Victory/protagonist-swap-mod/pull/83). This tooling works independently. It leaves the mod DLL and game files unchanged.
 
 Use only audio, performances and models you have permission to use. Keep the project outside the repository and the game directory. Original audio, dialogue tables, generated packs and HTML listening pages can contain material you may not redistribute. The code licence covers code only.
@@ -269,6 +269,8 @@ For a gameplay-only pack, go straight to [step 5](#5-check-the-pack-in-the-game)
 
 **If the scene has only local subtitle times**, follow [Recover missing cinematic dialogue](CINEMATIC-TIMING.md) before separating voices. It covers conflicting bank assignments, finding the section by its dialogue, checking the actual speech boundaries and adding edits without losing previous work.
 
+**If you already have a pack**, keep its accepted timeline and the exact file you tested. Check each speaking turn, including previously rejected cues and replies inside another actor's subtitle. The [coverage example](CINEMATIC-TIMING.md#check-coverage-inside-a-recording) sorts these into a listening list. A bank with one successful replacement can still contain many original lines.
+
 1. **Map the recording.** Resolve the scene and master clock to an absolute bank time. Match channel IDs to center, left and right from the bank header. Deduplicate identical bank windows. Record the closest neighboring cues for every speaker. Hold any cue with an uncertain bank or clock. Local subtitle time alone is insufficient.
 2. **Decode context.** The reference pipeline read the three dialogue channels at 48 kHz with 4.18 seconds of context on each side, padding at bank boundaries. It retained every other channel unchanged. It separated vocals per channel using BS-RoFormer (epoch 317) at 44.1 kHz with half-window Hann overlap, then resampled and restored exact 48 kHz lengths.
 3. **Convert the intended turn.** The default center vocal included 180 ms of padding at each end. Restrict the turn where neighbors intrude. Route it as in step 2. Save the original stem and the material left behind for inspection.
@@ -298,7 +300,9 @@ The existing [merge_pack.py](../tools/cutscene-voice/merge_pack.py) accepts a wo
 | Channel | int32 | Bank channel index |
 | CRC | uint32 | CRC32 of the original bytes at this offset |
 
-Use a clean directory containing only the approved swaps. Run the gameplay verification in step 3 **before merging**. Its whole-stream checks apply to isolated gameplay chunks. The cinematic merger adds smaller ranges with synthetic IDs. Always choose a new output file.
+Use a clean directory containing the **complete set of approved swaps**. The merger reads `<root>\*\swap.bin`. If two passes touch the same bank, reconcile both sets of edits on the original timeline and export one `swap.bin` for that bank. Copying the latest file over the earlier one can silently drop earlier dialogue. Check that the input folder includes banks untouched by this pass too.
+
+Run the gameplay verification in step 3 **before merging**. Its whole-stream checks apply to isolated gameplay chunks. The cinematic merger adds smaller ranges with synthetic IDs. Use the verified gameplay-only pack as `$pack` when merging the complete set of swaps and choose a new output file. Feeding the previous combined pack back in with those same swaps causes overlapping ranges.
 
 ~~~powershell
 $merge = Join-Path $repo 'source\tools\cutscene-voice\merge_pack.py'
@@ -337,7 +341,7 @@ Confirm that one test ran and the expected pack and range count appeared. Then c
 
 ### When gameplay works but a scene sounds original
 
-Check the pack ID and role in the latest session. Compare the affected turn with the author's accepted edits and [check the recording](CINEMATIC-TIMING.md). With the runtime in #83, `missed=0` can coexist with missing dialogue because the counter only sees attempted replacements. The optional `cut_splices` counter tracks writes inside a configured `cut_window`. It can stay at zero during successful cinematic playback when that diagnostic window is off. Use matching `SPLICE` byte intervals and an actual listening test.
+Check the pack ID and role in the latest session. Reproduce the same route into the scene, including whether it played on load or during normal play. Note the first original reply and a nearby custom reply, then [check both in the finished recording](CINEMATIC-TIMING.md#check-coverage-inside-a-recording). With the runtime in #83, `missed=0` can coexist with missing dialogue because the counter only sees attempted replacements. The optional `cut_splices` counter tracks writes inside a configured `cut_window`. It can stay at zero during successful cinematic playback when that diagnostic window is off. Use matching `SPLICE` byte intervals and an actual listening test.
 
 ## Reference run and limits
 
@@ -348,9 +352,13 @@ Check the pack ID and role in the latest session. Compare the affected turn with
 | Gameplay acceptance | 38,503 included. The encoder excluded 150 timing, 12 gain and 2 codec-level failures. In total 540 indexed takes stayed original. |
 | Gameplay verification | All 38,503 ranges matched the archive. An independent FFmpeg decode sample passed 50 of 50 checks. |
 | Mapped cinematic windows | 710 distinct windows across the pilots and full run. Another 1,723 metadata rows lacked reliable mappings and may include repeats. |
-| Cinematic acceptance | 494 initial selections, 31 further edits and 58 follow-up edits. In total 583 windows across 70 banks, with 127 mapped windows left unchanged. |
+| Initial cinematic acceptance | 494 initial selections, 31 further edits and 58 follow-up edits. At this stage 583 windows across 70 banks were included and 127 mapped windows stayed unchanged. |
 | Before timing recovery | 38,503 gameplay ranges plus 16,418 cinematic ranges. The runtime checked 64 archive guards and 54,921 original range CRCs. |
 | After one targeted repair | 28 additional edits across three banks added 642 ranges. The new pack preserved all 54,921 earlier replacement payloads. The runtime verified 64 guards and all 55,563 original range CRCs. |
+| After timing recovery | Two batches of 27 and 231 selected lines yielded 257 clips because two lines formed one sentence. The pack had 38,503 gameplay and 23,656 cinematic ranges, for 62,159 total. |
+| After checking a scene played on load | One bank already contained three edited passages. Adding 17 more edits preserved all 62,159 earlier ranges and added 513. The offline loader checked 64 guards and all 62,672 original range CRCs. In-game confirmation of this repair is pending. |
+
+A [follow-up audit](CINEMATIC-TIMING.md#check-coverage-inside-a-recording) found 595 distinct candidate time windows across 136 banks. **417 were in banks that already had edits.** Of the 595, 110 were prioritized for listening. The center audio there still matched the original. These are leads for speaker and timing review. They cannot tell you how many unique lines or scenes remain, and they are excluded from the repair totals above.
 
 The mixed-speaker follow-up found 57 target turns among 58 flagged entries. One was another speaker's reply. A separate continuation supplied the 58th edit. Two whistles stayed original and one reviewed laugh used the conversion. Packet checks preserved the gameplay payload during that follow-up.
 
